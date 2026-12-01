@@ -883,7 +883,12 @@ const server = http.createServer(async (req, res) => {
         const reg = await count(id);
         const joinCode = await ensureJoinCode(t);
         const stopRow = await one('SELECT * FROM stops WHERE trip_id=?', id);
-        const messagesRows = await q('SELECT * FROM messages WHERE trip_id=? ORDER BY created_at DESC LIMIT 30', id);
+        const messagesRows = s?.role === 'guide'
+          ? await q('SELECT * FROM messages WHERE trip_id=? ORDER BY created_at DESC LIMIT 80', id)
+          : await q(
+            "SELECT * FROM messages WHERE trip_id=? AND (channel='group' OR channel IS NULL OR channel='' OR (channel='private' AND participant_id=?)) ORDER BY created_at DESC LIMIT 80",
+            id, s?.participant_id || ''
+          );
 
         result = {
           trip: {
@@ -1030,9 +1035,17 @@ const server = http.createServer(async (req, res) => {
       else if (action === 'messages' && req.method === 'POST') {
         guide(s);
         const gInfo = s.guide_id ? await one('SELECT name FROM guides WHERE id=?', s.guide_id) : null;
+        const channel = b.channel === 'private' ? 'private' : 'group';
+        const participantId = channel === 'private' ? String(b.participantId || '').trim().slice(0, 60) : '';
+        if (channel === 'private' && !participantId) fail(400, 'Selecione um viajante para enviar mensagem privada.');
+        const photoData = typeof b.photoData === 'string' && b.photoData.startsWith('data:image/')
+          ? b.photoData.slice(0, 900000)
+          : '';
+        const text = typeof b.text === 'string' ? b.text.trim().slice(0, 1000) : '';
+        if (!text && !photoData) fail(400, 'Escreva uma mensagem ou envie uma foto.');
         await run(
-          'INSERT INTO messages(id,trip_id,text,created_at,sender_role,sender_name) VALUES(?,?,?,?,?,?)',
-          randomUUID(), id, str(b.text, 1000, 'mensagem'), Date.now(), 'guide', gInfo?.name || 'Guia da viagem'
+          'INSERT INTO messages(id,trip_id,text,created_at,sender_role,sender_name,channel,participant_id,photo_data) VALUES(?,?,?,?,?,?,?,?,?)',
+          randomUUID(), id, text, Date.now(), 'guide', gInfo?.name || 'Guia da viagem', channel, participantId, photoData
         );
         result = { ok: true };
       }
@@ -1040,9 +1053,16 @@ const server = http.createServer(async (req, res) => {
         if (s?.role !== 'guest' || !s.participant_id) fail(403, 'Conecte-se na viagem como viajante para enviar recado.');
         const part = await one('SELECT id, trip_id, name FROM participants WHERE id=?', s.participant_id);
         if (!part || part.trip_id !== id) fail(403, 'Você não faz parte desta viagem.');
+        const channel = b.channel === 'private' ? 'private' : 'group';
+        const participantId = channel === 'private' ? part.id : '';
+        const photoData = typeof b.photoData === 'string' && b.photoData.startsWith('data:image/')
+          ? b.photoData.slice(0, 900000)
+          : '';
+        const text = typeof b.text === 'string' ? b.text.trim().slice(0, 500) : '';
+        if (!text && !photoData) fail(400, 'Escreva uma mensagem ou envie uma foto.');
         await run(
-          'INSERT INTO messages(id,trip_id,text,created_at,sender_role,sender_name) VALUES(?,?,?,?,?,?)',
-          randomUUID(), id, str(b.text, 500, 'recado'), Date.now(), 'traveler', part.name
+          'INSERT INTO messages(id,trip_id,text,created_at,sender_role,sender_name,channel,participant_id,photo_data) VALUES(?,?,?,?,?,?,?,?,?)',
+          randomUUID(), id, text, Date.now(), 'traveler', part.name, channel, participantId, photoData
         );
         result = { ok: true };
       }

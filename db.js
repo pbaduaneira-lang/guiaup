@@ -145,7 +145,10 @@ async function initDb() {
       text TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       sender_role TEXT NOT NULL DEFAULT 'guide',
-      sender_name TEXT NOT NULL DEFAULT ''
+      sender_name TEXT NOT NULL DEFAULT '',
+      channel TEXT NOT NULL DEFAULT 'group',
+      participant_id TEXT NOT NULL DEFAULT '',
+      photo_data TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS clients(
@@ -178,6 +181,9 @@ async function initDb() {
     'ALTER TABLE trips ADD COLUMN live_updated_at INTEGER',
     'ALTER TABLE messages ADD COLUMN sender_role TEXT DEFAULT "guide"',
     'ALTER TABLE messages ADD COLUMN sender_name TEXT DEFAULT ""',
+    'ALTER TABLE messages ADD COLUMN channel TEXT DEFAULT "group"',
+    'ALTER TABLE messages ADD COLUMN participant_id TEXT DEFAULT ""',
+    'ALTER TABLE messages ADD COLUMN photo_data TEXT DEFAULT ""',
     'ALTER TABLE guides ADD COLUMN plan_type TEXT DEFAULT "monthly"',
     'ALTER TABLE guides ADD COLUMN play_purchase_token TEXT DEFAULT ""',
     'ALTER TABLE guides ADD COLUMN slug TEXT DEFAULT ""',

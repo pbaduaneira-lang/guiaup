@@ -28,6 +28,10 @@ let tempPhotos = ['', '', ''];
 let tempStops = [];
 let guideTab = 'groups';
 let presenceFilter = 'all';
+let chatTab = 'group';
+let privateTargetId = '';
+let chatPhotoDraft = '';
+let lastMsgId = '';
 let clients = [];
 let clientSearch = '';
 let futureSearch = '';
@@ -1894,6 +1898,78 @@ async function travelerAreaView() {
   `;
 }
 
+function renderChatPanel(isGuide) {
+  return `
+    <section class="panel chat-panel">
+      <div class="panel-title" style="margin-bottom:12px;">
+        <h3>💬 Bate-papo da Viagem</h3>
+        <div style="display:flex;gap:8px;align-items:center;">
+          ${!isGuide ? '<div id="traveler-guide-wa"></div>' : ''}
+          <span class="pill">Ao vivo</span>
+        </div>
+      </div>
+
+      <div class="chat-tabs">
+        <button type="button" class="chat-tab-btn ${chatTab === 'group' ? 'active' : ''}" data-action="chat-tab" data-tab="group">
+          💬 Chat do Grupo <span class="chat-unread-badge" id="chat-badge-group" hidden>0</span>
+        </button>
+        <button type="button" class="chat-tab-btn ${chatTab === 'private' ? 'active' : ''}" data-action="chat-tab" data-tab="private">
+          🔒 ${isGuide ? 'Privado (1-a-1)' : 'Privado com o Guia'} <span class="chat-unread-badge" id="chat-badge-private" hidden>0</span>
+        </button>
+      </div>
+
+      ${isGuide ? `
+        <div class="chat-private-bar" id="chat-private-bar" ${chatTab === 'private' ? '' : 'hidden'}>
+          <select id="private-target-select" aria-label="Escolher viajante para conversa privada">
+            <option value="">Selecione um viajante…</option>
+          </select>
+        </div>
+      ` : `
+        <div class="quick-traveler-actions">
+          <button type="button" class="button small outline" data-action="quick-traveler-msg" data-msg="🏃 Estou a caminho do ônibus!">🏃 Estou chegando</button>
+          <button type="button" class="button small outline" data-action="quick-traveler-msg" data-msg="🆘 Guia, preciso de ajuda por favor.">🆘 Preciso de ajuda</button>
+        </div>
+      `}
+
+      <div id="chat-feed" class="chat-feed">
+        <p class="hint" style="text-align:center;margin:auto;">Carregando conversas…</p>
+      </div>
+
+      <div id="chat-photo-preview-box" hidden></div>
+
+      <form id="chat-form" class="chat-composer">
+        <label class="chat-photo-btn" title="Enviar foto no bate-papo" style="margin:0;">
+          📷
+          <input type="file" id="chat-photo-input" accept="image/*">
+        </label>
+        <input type="text" id="chat-input" name="text" placeholder="${isGuide ? 'Escreva uma mensagem para o grupo ou viajante…' : 'Digite sua mensagem para o guia ou grupo…'}" maxlength="1000" autocomplete="off">
+        ${button('submit', 'Enviar ➤', 'small chat-send-btn')}
+      </form>
+    </section>
+  `;
+}
+
+function updateChatPhotoPreview() {
+  const box = document.querySelector('#chat-photo-preview-box');
+  if (!box) return;
+  if (!chatPhotoDraft) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="chat-photo-preview">
+      <img src="${chatPhotoDraft}" alt="Prévia da foto">
+      <div style="flex:1;font-size:12px;">
+        <strong>Foto anexada</strong>
+        <div class="hint" style="margin:0;">Clique em Enviar ➤ para compartilhar no chat</div>
+      </div>
+      <button type="button" class="button small outline" data-action="clear-chat-photo" style="padding:6px 10px;">✕</button>
+    </div>
+  `;
+}
+
 async function manage(id) {
   stopLocalTracking();
   view = 'manage';
@@ -1901,6 +1977,10 @@ async function manage(id) {
   state = null;
   participants = [];
   presenceFilter = 'all';
+  chatTab = 'group';
+  privateTargetId = '';
+  chatPhotoDraft = '';
+  lastMsgId = '';
   updateActiveTab('account');
 
   app.innerHTML = `
@@ -2020,18 +2100,7 @@ async function manage(id) {
           <div id="people"></div>
         </section>
 
-        <section class="panel">
-          <div class="panel-title">
-            <h3>Mural Guia ↔ Viajantes</h3>
-            <span class="pill">Tempo real</span>
-          </div>
-          <form id="message-form">
-            <label for="text">Mensagem do guia para todos os viajantes</label>
-            <textarea id="text" name="text" placeholder="Ex: Pessoal, o ônibus está estacionado na plataforma 3. Saída pontual!" maxlength="1000" required></textarea>
-            ${button('submit', 'Enviar aviso para o grupo ↗')}
-          </form>
-          <div id="messages" style="margin-top:16px;"></div>
-        </section>
+        ${renderChatPanel(true)}
       </div>
     </div>
   `;
@@ -2047,6 +2116,9 @@ async function traveler() {
   view = 'traveler';
   activeId = me.participant.trip_id;
   state = null;
+  chatTab = 'group';
+  chatPhotoDraft = '';
+  lastMsgId = '';
   updateActiveTab('traveler');
 
   app.innerHTML = `
@@ -2094,29 +2166,7 @@ async function traveler() {
       </div>
 
       <div>
-        <section class="panel">
-          <div class="panel-title">
-            <h3>💬 Falar com o Guia</h3>
-            <div id="traveler-guide-wa"></div>
-          </div>
-          <p class="hint" style="margin-top:-8px;margin-bottom:12px;">Envie um aviso rápido ou recado direto para o painel do guia:</p>
-          <div class="quick-traveler-actions">
-            <button type="button" class="button small outline" data-action="quick-traveler-msg" data-msg="🏃 Estou a caminho do ônibus!">🏃 Estou chegando</button>
-            <button type="button" class="button small outline" data-action="quick-traveler-msg" data-msg="🆘 Guia, preciso de ajuda por favor.">🆘 Preciso de ajuda</button>
-          </div>
-          <form id="traveler-message-form">
-            <textarea id="traveler-msg-text" name="text" rows="2" placeholder="Escreva um recado para o guia..." maxlength="500" required></textarea>
-            ${button('submit', 'Enviar recado ao Guia ↗', 'small')}
-          </form>
-        </section>
-
-        <section class="panel">
-          <div class="panel-title">
-            <h3>Mural Guia ↔ Viajantes</h3>
-            <span class="pill">Ao vivo</span>
-          </div>
-          <div id="messages"></div>
-        </section>
+        ${renderChatPanel(false)}
       </div>
     </div>
 
@@ -2128,18 +2178,99 @@ async function traveler() {
 }
 
 function drawMessages() {
-  const el = document.querySelector('#messages');
-  if (el) {
-    el.innerHTML = state.messages.length ? state.messages.map(m => {
-      const isTraveler = m.sender_role === 'traveler';
-      const who = isTraveler ? `🧳 ${e(m.sender_name || 'Viajante')}` : `🚌 ${e(m.sender_name || 'Guia da viagem')}`;
-      return `
-        <article class="message ${isTraveler ? 'from-traveler' : 'from-guide'}">
-          <time>${new Date(m.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · <strong>${who}</strong></time>
-          <p>${e(m.text)}</p>
-        </article>
-      `;
-    }).join('') : '<p class="hint">Ainda não há mensagens. Os avisos do guia e recados dos viajantes aparecem aqui.</p>';
+  const feed = document.querySelector('#chat-feed');
+  if (!feed || !state) return;
+
+  const isGuide = view === 'manage';
+  const all = Array.isArray(state.messages) ? state.messages : [];
+
+  // Notificação discreta quando chega nova mensagem do outro lado
+  const newest = all[0];
+  if (newest && newest.id !== lastMsgId) {
+    const hadPrevious = Boolean(lastMsgId);
+    lastMsgId = newest.id;
+    const fromOther = isGuide ? newest.sender_role === 'traveler' : newest.sender_role !== 'traveler';
+    if (hadPrevious && fromOther) {
+      playToneSequence([[740, 0.1, 0.05], [988, 0.12, 0.04]]);
+      vibrateDevice([90]);
+      const tag = newest.channel === 'private' ? '🔒 Privado' : '💬 Grupo';
+      toast(`${tag} · ${newest.sender_name || 'Nova mensagem'}: ${(newest.text || '📷 Foto').slice(0, 60)}`);
+    }
+  }
+
+  const groupMsgs = all.filter(m => !m.channel || m.channel === 'group');
+  const privateMsgs = all.filter(m => m.channel === 'private');
+
+  const gBadge = document.querySelector('#chat-badge-group');
+  const pBadge = document.querySelector('#chat-badge-private');
+  if (gBadge) {
+    gBadge.hidden = groupMsgs.length === 0;
+    gBadge.textContent = String(groupMsgs.length);
+  }
+  if (pBadge) {
+    pBadge.hidden = privateMsgs.length === 0;
+    pBadge.textContent = String(privateMsgs.length);
+  }
+
+  // Para o Guia, atualiza seletor de viajantes no chat privado
+  if (isGuide) {
+    const sel = document.querySelector('#private-target-select');
+    if (sel) {
+      const privCounts = new Map();
+      for (const pm of privateMsgs) {
+        if (pm.participant_id) privCounts.set(pm.participant_id, (privCounts.get(pm.participant_id) || 0) + 1);
+      }
+      if (!privateTargetId && privateMsgs.length && privateMsgs[0].participant_id) {
+        privateTargetId = privateMsgs[0].participant_id;
+      } else if (!privateTargetId && participants.length) {
+        privateTargetId = participants[0].id;
+      }
+      const prevVal = privateTargetId;
+      sel.innerHTML = participants.length
+        ? participants.map(p => {
+          const c = privCounts.get(p.id) || 0;
+          return `<option value="${e(p.id)}" ${p.id === prevVal ? 'selected' : ''}>${c ? `💬 (${c}) ` : ''}${e(p.name)}${p.phone ? ' · ' + e(p.phone) : ''}</option>`;
+        }).join('')
+        : '<option value="">Nenhum viajante cadastrado ainda</option>';
+    }
+  }
+
+  let visible = [];
+  if (chatTab === 'group') {
+    visible = [...groupMsgs].reverse();
+  } else {
+    visible = isGuide
+      ? [...privateMsgs.filter(m => m.participant_id === privateTargetId)].reverse()
+      : [...privateMsgs].reverse();
+  }
+
+  const wasNearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 70;
+
+  feed.innerHTML = visible.length ? visible.map(m => {
+    const isTravelerMsg = m.sender_role === 'traveler';
+    const isMine = isGuide ? !isTravelerMsg : isTravelerMsg;
+    const who = isTravelerMsg ? `🧳 ${e(m.sender_name || 'Viajante')}` : `🚌 ${e(m.sender_name || 'Guia')}`;
+    const timeStr = new Date(m.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    return `
+      <div class="chat-bubble ${isMine ? 'mine' : 'theirs'}">
+        <div class="chat-bubble-head">
+          <span>${who}</span>
+          <span>${timeStr}</span>
+        </div>
+        ${m.text ? `<p>${e(m.text)}</p>` : ''}
+        ${m.photo_data ? `<img src="${m.photo_data}" class="chat-bubble-photo" data-action="view-chat-photo" alt="Foto enviada no chat">` : ''}
+      </div>
+    `;
+  }).join('') : `
+    <p class="hint" style="text-align:center;margin:auto;max-width:280px;">
+      ${chatTab === 'private'
+        ? (isGuide ? 'Nenhuma mensagem privada com este viajante ainda. Envie a primeira mensagem abaixo!' : 'Envie uma mensagem privada direto para o guia — só vocês dois enxergam.')
+        : 'Bate-papo do grupo aberto! Envie uma mensagem ou foto para todos na viagem.'}
+    </p>
+  `;
+
+  if (wasNearBottom || visible.length <= 5) {
+    feed.scrollTop = feed.scrollHeight;
   }
 }
 
@@ -2451,11 +2582,30 @@ document.addEventListener('click', async ev => {
     else if (a === 'simulate-route') {
       await startSimRoute();
     }
+    else if (a === 'chat-tab') {
+      chatTab = b.dataset.tab === 'private' ? 'private' : 'group';
+      document.querySelectorAll('.chat-tab-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === chatTab);
+      });
+      const privBar = document.querySelector('#chat-private-bar');
+      if (privBar) privBar.hidden = chatTab !== 'private';
+      drawMessages();
+    }
+    else if (a === 'clear-chat-photo') {
+      chatPhotoDraft = '';
+      updateChatPhotoPreview();
+    }
+    else if (a === 'view-chat-photo') {
+      const src = b.getAttribute('src');
+      if (src) {
+        open(`<img src="${src}" alt="Foto do bate-papo" style="width:100%;border-radius:12px;display:block;">`);
+      }
+    }
     else if (a === 'quick-traveler-msg') {
       const msg = b.dataset.msg;
       if (msg && activeId) {
-        await api('/trips/' + activeId + '/traveler-message', 'POST', { text: msg });
-        toast('Recado enviado ao guia!');
+        await api('/trips/' + activeId + '/traveler-message', 'POST', { text: msg, channel: chatTab });
+        toast(chatTab === 'private' ? 'Mensagem privada enviada ao guia!' : 'Mensagem enviada no chat do grupo!');
         await sync();
       }
     }
@@ -2785,6 +2935,35 @@ document.addEventListener('submit', async ev => {
       toast('Parada iniciada! Contagem e alertas enviados para o grupo.');
       await sync();
     }
+    else if (form.id === 'chat-form') {
+      const text = (data.text || '').trim();
+      if (!text && !chatPhotoDraft) {
+        toast('Escreva uma mensagem ou escolha uma foto.');
+        return;
+      }
+      if (view === 'manage') {
+        if (chatTab === 'private' && !privateTargetId) {
+          toast('Selecione um viajante para conversar no privado.');
+          return;
+        }
+        await api('/trips/' + activeId + '/messages', 'POST', {
+          text,
+          channel: chatTab,
+          participantId: chatTab === 'private' ? privateTargetId : '',
+          photoData: chatPhotoDraft
+        });
+      } else {
+        await api('/trips/' + activeId + '/traveler-message', 'POST', {
+          text,
+          channel: chatTab,
+          photoData: chatPhotoDraft
+        });
+      }
+      form.reset();
+      chatPhotoDraft = '';
+      updateChatPhotoPreview();
+      await sync();
+    }
     else if (form.id === 'message-form') {
       await api('/trips/' + activeId + '/messages', 'POST', { text: data.text });
       form.reset();
@@ -2843,6 +3022,23 @@ document.addEventListener('submit', async ev => {
     toast(err.message);
   } finally {
     if (b) b.disabled = false;
+  }
+});
+
+document.addEventListener('change', ev => {
+  if (ev.target.id === 'private-target-select') {
+    privateTargetId = ev.target.value;
+    drawMessages();
+  }
+  if (ev.target.id === 'chat-photo-input') {
+    const file = ev.target.files?.[0];
+    if (file) {
+      processImage(file, 700, 0.8, compressed => {
+        chatPhotoDraft = compressed;
+        updateChatPhotoPreview();
+      });
+    }
+    ev.target.value = '';
   }
 });
 
