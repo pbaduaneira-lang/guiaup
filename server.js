@@ -10,6 +10,24 @@ const PORT = Number(process.env.PORT || 3080);
 const digest = s => createHash('sha256').update(s).digest('hex');
 const rate = new Map();
 
+function makeJoinCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = randomBytes(6);
+  let out = '';
+  for (let i = 0; i < 6; i++) out += chars[bytes[i] % chars.length];
+  return out;
+}
+
+async function ensureJoinCode(t) {
+  if (t.join_code && String(t.join_code).trim()) return t.join_code;
+  const code = makeJoinCode();
+  try {
+    await run('UPDATE trips SET join_code=? WHERE id=?', code, t.id);
+    t.join_code = code;
+  } catch {}
+  return code;
+}
+
 async function configured() {
   const hasPass = await one("SELECT value FROM settings WHERE key='password'");
   if (hasPass) return true;
@@ -30,8 +48,27 @@ function str(v, max = 200, field = 'campo') {
   return v.trim();
 }
 
+function parseStopsPlan(raw) {
+  let arr = [];
+  if (Array.isArray(raw)) arr = raw;
+  else if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try { arr = JSON.parse(raw); } catch { arr = []; }
+  }
+  return arr
+    .slice(0, 15)
+    .map(item => {
+      if (!item || typeof item !== 'object') return null;
+      const label = typeof item.label === 'string' ? item.label.trim().slice(0, 120) : '';
+      const minutes = Math.max(1, Math.min(240, Math.round(Number(item.minutes) || 0)));
+      if (!label) return null;
+      return { label, minutes };
+    })
+    .filter(Boolean);
+}
+
 function tripData(b) {
   const title = str(b.title, 100, 'título');
+  const origin = typeof b.origin === 'string' ? b.origin.trim().slice(0, 100) : '';
   const destination = str(b.destination, 100, 'destino');
   const date = str(b.date, 10, 'data de saída');
   const date_return = typeof b.date_return === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date_return.trim())
@@ -40,6 +77,10 @@ function tripData(b) {
   const description = str(b.description, 2000, 'descrição');
   const meeting = str(b.meeting, 300, 'ponto de encontro');
   const trip_type = b.trip_type === 'showcase' || b.tripType === 'showcase' ? 'showcase' : 'group';
+  const rawStatus = b.trip_status || b.tripStatus;
+  const trip_status = ['upcoming', 'ongoing', 'finished'].includes(rawStatus)
+    ? rawStatus
+    : (trip_type === 'group' ? 'ongoing' : 'upcoming');
   const price = trip_type === 'group'
     ? (b.price !== undefined && b.price !== '' ? Number(b.price) : 0)
     : Number(b.price || 0);
@@ -64,8 +105,11 @@ function tripData(b) {
     } catch {}
   }
 
+  const stops_plan = JSON.stringify(parseStopsPlan(b.stops_plan || b.stopsPlan));
+
   return {
     title,
+    origin,
     destination,
     date,
     date_return,
@@ -75,8 +119,10 @@ function tripData(b) {
     description,
     meeting,
     photos,
+    stops_plan,
     published: b.published === false ? 0 : 1,
-    trip_type
+    trip_type,
+    trip_status
   };
 }
 
@@ -163,7 +209,7 @@ async function body(req) {
 const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://nominatim.openstreetmap.org https://router.project-osrm.org; object-src 'none'; frame-ancestors 'none'");
 
   try {
     const u = new URL(req.url, 'http://localhost');
@@ -172,10 +218,10 @@ const server = http.createServer(async (req, res) => {
         '/': 'index.html',
         '/app.js': 'app.js',
         '/styles.css': 'styles.css',
-        '/manifest.webmanifest': 'manifest.webmanifest',
         '/icon.svg': 'icon.svg',
         '/icon-192.png': 'icon-192.png',
         '/icon-512.png': 'icon-512.png',
+        '/logo-guiaup.png': 'logo-guiaup.png',
         '/privacidade': 'privacidade.html',
         '/privacidade.html': 'privacidade.html',
         '/.well-known/assetlinks.json': path.join('.well-known', 'assetlinks.json')
@@ -222,6 +268,7 @@ const server = http.createServer(async (req, res) => {
             email: g.email,
             phone: g.phone,
             logo_data: g.logo_data,
+            plan_type: g.plan_type || 'monthly',
             subscription_status: g.subscription_status,
             trial_ends_at: g.trial_ends_at,
             trial_days_left: Math.max(0, Math.ceil((g.trial_ends_at - Date.now()) / 86400000))
@@ -257,7 +304,7 @@ const server = http.createServer(async (req, res) => {
       await run("INSERT INTO settings VALUES('password',?)", scryptSync(password, salt, 64).toString('hex'));
       const gid = randomUUID();
       await run(
-        "INSERT INTO guides VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO guides(id,name,company_name,email,password,salt,phone,logo_data,subscription_status,trial_ends_at,created_at,plan_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         gid,
         'Guia Administrador',
         'Minha Agência',
@@ -268,7 +315,8 @@ const server = http.createServer(async (req, res) => {
         '',
         'active',
         Date.now() + 86400000 * 365,
-        Date.now()
+        Date.now(),
+        'monthly'
       );
       await issue(res, 'guide', null, gid);
       result = { ok: true };
@@ -284,13 +332,14 @@ const server = http.createServer(async (req, res) => {
 
       const phone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 30) : '';
       const logo_data = typeof b.logoData === 'string' ? b.logoData.trim().slice(0, 1500000) : '';
+      const plan_type = (b.planType || b.plan_type) === 'annual' ? 'annual' : 'monthly';
       const salt = randomBytes(16).toString('hex');
       const hash = scryptSync(password, salt, 64).toString('hex');
       const id = randomUUID();
       const trial_ends_at = Date.now() + 7 * 86400000;
 
       await run(
-        'INSERT INTO guides VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO guides(id,name,company_name,email,password,salt,phone,logo_data,subscription_status,trial_ends_at,created_at,plan_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
         id,
         name,
         company_name,
@@ -301,12 +350,13 @@ const server = http.createServer(async (req, res) => {
         logo_data,
         'trial',
         trial_ends_at,
-        Date.now()
+        Date.now(),
+        plan_type
       );
       await issue(res, 'guide', null, id);
       result = {
         ok: true,
-        guide: { id, name, company_name, email, phone, logo_data, subscription_status: 'trial', trial_days_left: 7 }
+        guide: { id, name, company_name, email, phone, logo_data, plan_type, subscription_status: 'trial', trial_days_left: 7 }
       };
     }
     else if (route === '/api/login' && req.method === 'POST') {
@@ -387,6 +437,91 @@ const server = http.createServer(async (req, res) => {
       await run("UPDATE guides SET subscription_status='active', trial_ends_at=? WHERE id=?", Date.now() + 30 * 86400000, s.guide_id);
       result = { ok: true, status: 'active', message: 'Assinatura Pro ativada com sucesso!' };
     }
+    else if (route === '/api/trips/ongoing' && req.method === 'GET') {
+      let rows;
+      if (s?.role === 'guide') {
+        rows = s.guide_id
+          ? await q(
+            `SELECT t.*, g.company_name, g.logo_data, st.id AS stop_id, st.label AS stop_label, st.ends_at AS stop_ends_at, st.duration AS stop_duration, st.cancelled AS stop_cancelled
+             FROM trips t
+             LEFT JOIN guides g ON t.guide_id = g.id
+             LEFT JOIN stops st ON st.trip_id = t.id
+             WHERE (t.guide_id = ? OR t.guide_id IS NULL)
+               AND (t.trip_status = 'ongoing' OR t.trip_type = 'group' OR (st.id IS NOT NULL AND st.cancelled = 0))
+             ORDER BY CASE WHEN st.id IS NOT NULL AND st.cancelled = 0 THEN 0 ELSE 1 END, t.date`,
+            s.guide_id
+          )
+          : await q(
+            `SELECT t.*, g.company_name, g.logo_data, st.id AS stop_id, st.label AS stop_label, st.ends_at AS stop_ends_at, st.duration AS stop_duration, st.cancelled AS stop_cancelled
+             FROM trips t
+             LEFT JOIN guides g ON t.guide_id = g.id
+             LEFT JOIN stops st ON st.trip_id = t.id
+             WHERE t.trip_status = 'ongoing' OR t.trip_type = 'group' OR (st.id IS NOT NULL AND st.cancelled = 0)
+             ORDER BY CASE WHEN st.id IS NOT NULL AND st.cancelled = 0 THEN 0 ELSE 1 END, t.date`
+          );
+      } else {
+        let guestTripId = null;
+        if (s?.role === 'guest' && s.participant_id) {
+          const part = await one('SELECT trip_id FROM participants WHERE id=?', s.participant_id);
+          guestTripId = part?.trip_id || null;
+        }
+        rows = await q(
+          `SELECT t.*, g.company_name, g.logo_data, st.id AS stop_id, st.label AS stop_label, st.ends_at AS stop_ends_at, st.duration AS stop_duration, st.cancelled AS stop_cancelled
+           FROM trips t
+           LEFT JOIN guides g ON t.guide_id = g.id
+           LEFT JOIN stops st ON st.trip_id = t.id
+           WHERE (t.published = 1 AND (t.trip_status = 'ongoing' OR (st.id IS NOT NULL AND st.cancelled = 0)))
+              OR (? IS NOT NULL AND t.id = ?)
+           ORDER BY CASE WHEN t.id = ? THEN 0 WHEN st.id IS NOT NULL AND st.cancelled = 0 THEN 1 ELSE 2 END, t.date`,
+          guestTripId, guestTripId, guestTripId
+        );
+      }
+
+      const list = [];
+      for (const t of rows) {
+        let photosList = [];
+        try { photosList = JSON.parse(t.photos || '[]'); } catch {}
+        const stopsPlan = parseStopsPlan(t.stops_plan);
+        const reg = await count(t.id);
+        const joinCode = await ensureJoinCode(t);
+        const activeStop = t.stop_id && !t.stop_cancelled ? {
+          id: t.stop_id,
+          label: t.stop_label,
+          ends_at: Number(t.stop_ends_at),
+          duration: Number(t.stop_duration),
+          cancelled: Number(t.stop_cancelled)
+        } : null;
+
+        list.push({
+          id: t.id,
+          guide_id: t.guide_id,
+          title: t.title,
+          origin: t.origin || '',
+          destination: t.destination,
+          date: t.date,
+          date_return: t.date_return || '',
+          price: t.price,
+          installment_text: t.installment_text || '',
+          capacity: t.capacity,
+          description: t.description,
+          meeting: t.meeting,
+          photos: photosList,
+          stops_plan: stopsPlan,
+          published: t.published,
+          trip_type: t.trip_type,
+          trip_status: t.trip_status || 'upcoming',
+          join_code: joinCode,
+          live_lat: t.live_lat ?? null,
+          live_lng: t.live_lng ?? null,
+          live_updated_at: t.live_updated_at ?? null,
+          company_name: t.company_name || 'Agência GuiaUp',
+          logo_data: t.logo_data || '',
+          registered: reg,
+          active_stop: activeStop
+        });
+      }
+      result = { trips: list, serverTime: Date.now() };
+    }
     else if (route === '/api/trips' && req.method === 'GET') {
       let trips;
       if (s?.role === 'guide') {
@@ -401,10 +536,18 @@ const server = http.createServer(async (req, res) => {
       for (const t of trips) {
         let photosList = [];
         try { photosList = JSON.parse(t.photos || '[]'); } catch {}
+        const stopsPlan = parseStopsPlan(t.stops_plan);
         const reg = await count(t.id);
+        const joinCode = s?.role === 'guide' ? await ensureJoinCode(t) : (t.join_code || '');
+        const stopRow = await one('SELECT * FROM stops WHERE trip_id=? AND cancelled=0', t.id);
         list.push({
           ...t,
+          origin: t.origin || '',
+          trip_status: t.trip_status || 'upcoming',
+          join_code: joinCode,
           photos: photosList,
+          stops_plan: stopsPlan,
+          active_stop: stopRow || null,
           registered: reg
         });
       }
@@ -420,11 +563,13 @@ const server = http.createServer(async (req, res) => {
       }
       const t = tripData(b);
       const id = randomUUID();
+      const join_code = makeJoinCode();
       await run(
-        'INSERT INTO trips(id,guide_id,title,destination,date,date_return,price,installment_text,capacity,description,meeting,photos,published,trip_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO trips(id,guide_id,title,origin,destination,date,date_return,price,installment_text,capacity,description,meeting,photos,stops_plan,published,trip_type,trip_status,join_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id,
         s.guide_id || null,
         t.title,
+        t.origin,
         t.destination,
         t.date,
         t.date_return,
@@ -434,10 +579,32 @@ const server = http.createServer(async (req, res) => {
         t.description,
         t.meeting,
         t.photos,
+        t.stops_plan,
         t.published,
-        t.trip_type
+        t.trip_type,
+        t.trip_status,
+        join_code
       );
-      result = { id };
+      result = { id, join_code };
+    }
+    else if (route === '/api/traveler/connect' && req.method === 'POST') {
+      if (s?.role === 'guide') fail(400, 'Saia do Painel do Guia ou abra em janela anônima para testar como viajante.');
+      const code = str(b.code, 20, 'código da viagem').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      const name = str(b.name, 100, 'seu nome');
+      const phone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 30) : '';
+      const t = await one('SELECT * FROM trips WHERE UPPER(join_code)=?', code);
+      if (!t) fail(404, 'Código da viagem não encontrado. Confira com o seu guia.');
+
+      let existing = null;
+      if (phone) {
+        existing = await one('SELECT id FROM participants WHERE trip_id=? AND (phone=? OR LOWER(name)=LOWER(?)) LIMIT 1', t.id, phone, name);
+      } else {
+        existing = await one('SELECT id FROM participants WHERE trip_id=? AND LOWER(name)=LOWER(?) LIMIT 1', t.id, name);
+      }
+
+      const pid = existing ? existing.id : await addParticipant(t, { name, phone });
+      await issue(res, 'guest', pid);
+      result = { ok: true, tripId: t.id, participantId: pid };
     }
     else if (route === '/api/access' && req.method === 'POST') {
       if (s?.role === 'guide') fail(400, 'Abra o acesso do participante em uma janela privada.');
@@ -508,7 +675,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     else {
-      const m = route.match(/^\/api\/trips\/([a-z0-9-]+)(?:\/(state|participants|stop|messages|presence|access|import-clients))?$/);
+      const m = route.match(/^\/api\/trips\/([a-z0-9-]+)(?:\/(state|participants|stop|messages|traveler-message|location|presence|access|import-clients|status))?$/);
       if (!m) fail(404, 'Operação não encontrada.');
       const id = m[1], t = await getTrip(id), action = m[2];
 
@@ -518,10 +685,16 @@ const server = http.createServer(async (req, res) => {
         const currentCount = await count(id);
         if (v.capacity < currentCount) fail(409, 'Há mais inscritos do que o limite informado.');
         await run(
-          'UPDATE trips SET title=?,destination=?,date=?,date_return=?,price=?,installment_text=?,capacity=?,description=?,meeting=?,photos=?,published=?,trip_type=? WHERE id=?',
-          v.title, v.destination, v.date, v.date_return, v.price, v.installment_text, v.capacity, v.description, v.meeting, v.photos, v.published, v.trip_type, id
+          'UPDATE trips SET title=?,origin=?,destination=?,date=?,date_return=?,price=?,installment_text=?,capacity=?,description=?,meeting=?,photos=?,stops_plan=?,published=?,trip_type=?,trip_status=? WHERE id=?',
+          v.title, v.origin, v.destination, v.date, v.date_return, v.price, v.installment_text, v.capacity, v.description, v.meeting, v.photos, v.stops_plan, v.published, v.trip_type, v.trip_status, id
         );
         result = { ok: true };
+      }
+      else if (action === 'status' && req.method === 'PATCH') {
+        guide(s);
+        const nextStatus = ['upcoming', 'ongoing', 'finished'].includes(b.trip_status) ? b.trip_status : 'ongoing';
+        await run('UPDATE trips SET trip_status=? WHERE id=?', nextStatus, id);
+        result = { ok: true, trip_status: nextStatus };
       }
       else if (action === 'state' && req.method === 'GET') {
         if (s?.role !== 'guide' && (!s?.participant_id || (await one('SELECT trip_id FROM participants WHERE id=?', s.participant_id))?.trip_id !== id)) {
@@ -530,14 +703,23 @@ const server = http.createServer(async (req, res) => {
         const guideInfo = t.guide_id ? await one('SELECT name, company_name, phone, logo_data FROM guides WHERE id=?', t.guide_id) : null;
         let photosList = [];
         try { photosList = JSON.parse(t.photos || '[]'); } catch {}
+        const stopsPlan = parseStopsPlan(t.stops_plan);
         const reg = await count(id);
+        const joinCode = await ensureJoinCode(t);
         const stopRow = await one('SELECT * FROM stops WHERE trip_id=?', id);
         const messagesRows = await q('SELECT * FROM messages WHERE trip_id=? ORDER BY created_at DESC LIMIT 30', id);
 
         result = {
           trip: {
             ...t,
+            origin: t.origin || '',
+            trip_status: t.trip_status || 'upcoming',
+            join_code: joinCode,
+            live_lat: t.live_lat ?? null,
+            live_lng: t.live_lng ?? null,
+            live_updated_at: t.live_updated_at ?? null,
             photos: photosList,
+            stops_plan: stopsPlan,
             registered: reg
           },
           company: guideInfo ? {
@@ -653,9 +835,39 @@ const server = http.createServer(async (req, res) => {
           result = { endsAt: end };
         }
       }
+      else if (action === 'location' && req.method === 'POST') {
+        guide(s);
+        if (b.stop) {
+          await run('UPDATE trips SET live_lat=NULL, live_lng=NULL, live_updated_at=NULL WHERE id=?', id);
+          result = { ok: true, active: false };
+        } else {
+          const lat = Number(b.lat);
+          const lng = Number(b.lng);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+            fail(400, 'Coordenadas GPS inválidas.');
+          }
+          const now = Date.now();
+          await run('UPDATE trips SET live_lat=?, live_lng=?, live_updated_at=? WHERE id=?', lat, lng, now, id);
+          result = { ok: true, active: true, lat, lng, updatedAt: now };
+        }
+      }
       else if (action === 'messages' && req.method === 'POST') {
         guide(s);
-        await run('INSERT INTO messages VALUES(?,?,?,?)', randomUUID(), id, str(b.text, 1000, 'mensagem'), Date.now());
+        const gInfo = s.guide_id ? await one('SELECT name FROM guides WHERE id=?', s.guide_id) : null;
+        await run(
+          'INSERT INTO messages(id,trip_id,text,created_at,sender_role,sender_name) VALUES(?,?,?,?,?,?)',
+          randomUUID(), id, str(b.text, 1000, 'mensagem'), Date.now(), 'guide', gInfo?.name || 'Guia da viagem'
+        );
+        result = { ok: true };
+      }
+      else if (action === 'traveler-message' && req.method === 'POST') {
+        if (s?.role !== 'guest' || !s.participant_id) fail(403, 'Conecte-se na viagem como viajante para enviar recado.');
+        const part = await one('SELECT id, trip_id, name FROM participants WHERE id=?', s.participant_id);
+        if (!part || part.trip_id !== id) fail(403, 'Você não faz parte desta viagem.');
+        await run(
+          'INSERT INTO messages(id,trip_id,text,created_at,sender_role,sender_name) VALUES(?,?,?,?,?,?)',
+          randomUUID(), id, str(b.text, 500, 'recado'), Date.now(), 'traveler', part.name
+        );
         result = { ok: true };
       }
       else {

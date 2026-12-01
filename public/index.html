@@ -2,24 +2,43 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#174c43">
-  <title>GuiaUp — Sua agência conectada em cada destino</title>
-  <meta name="description" content="A plataforma para guias de turismo e agências: viagens, cronômetro de paradas e passageiros conectados com a marca da sua empresa.">
+  <title>GuiaUp — Viagens, Paradas ao Vivo e Gestão para Guias</title>
+  <meta name="description" content="Aplicativo oficial GuiaUp para guias de turismo, agências e passageiros: futuras viagens, viagens acontecendo ao vivo com origem, destino, paradas e alertas sonoros e vibratórios.">
   <link rel="icon" href="/icon.svg">
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <div id="play-store-bar" class="play-store-bar" hidden>
+    <div class="play-store-bar-inner">
+      <div class="play-store-bar-info">
+        <span class="play-badge-dot">▶</span>
+        <div>
+          <strong>GuiaUp é um aplicativo oficial Android</strong>
+          <small>Baixe direto na Google Play Store para receber alertas sonoros e vibração nas paradas.</small>
+        </div>
+      </div>
+      <div class="play-store-bar-actions">
+        <a class="play-store-btn" href="https://play.google.com/store/apps/details?id=br.com.guiaup.www.twa" target="_blank" rel="noopener">
+          <span class="play-tri">▶</span> Baixar na Google Play
+        </a>
+        <button class="play-store-close" data-action="dismiss-play-bar" aria-label="Fechar aviso">×</button>
+      </div>
+    </div>
+  </div>
+
   <header>
-    <a class="brand" href="/" aria-label="GuiaUp início">
-      <span class="brand-icon">↗</span>Guia<span>Up</span>
+    <a class="brand" href="/" data-action="home" aria-label="GuiaUp início">
+      <img src="/logo-guiaup.png" alt="GuiaUp — Seu Guia de Viagem" class="brand-logo">
     </a>
     <nav>
-      <button class="nav-link" data-action="home">Explorar viagens</button>
-      <button class="nav-link" data-action="plans-nav">Planos para Guias</button>
+      <button class="nav-link" data-action="future-trips">Futuras viagens</button>
+      <button class="nav-link nav-live" data-action="ongoing-trips"><span class="live-dot"></span>Viagens acontecendo</button>
+      <button class="nav-link" data-action="traveler-area">🧳 Área do Viajante</button>
       <button id="my-trip" class="nav-link" data-action="traveler" hidden>Minha viagem</button>
-      <button class="button small" id="guide-button" data-action="guide">Área do guia <span>↗</span></button>
+      <button class="button small" id="guide-button" data-action="register-guide">Criar Conta <span>↗</span></button>
     </nav>
   </header>
 
@@ -28,10 +47,38 @@
   </main>
 
   <footer>
-    <a class="brand" href="/">Guia<span>Up</span></a>
-    <p>Tecnologia e conexão para guias de turismo e agências de viagens.</p>
-    <small>© 2026 GuiaUp. Todos os direitos reservados. • <a href="/privacidade" style="color:inherit;text-decoration:underline;">Política de Privacidade</a></small>
+    <a class="brand" href="/" data-action="home" aria-label="GuiaUp início">
+      <img src="/logo-guiaup.png" alt="GuiaUp" class="brand-logo brand-logo-sm">
+    </a>
+    <p>
+      Aplicativo oficial na Google Play Store para guias de turismo, agências e passageiros.<br>
+      <strong>by Prof.Edmilton - Curitiba-Pr - <a href="https://api.whatsapp.com/send?phone=5541999073822" target="_blank" rel="noopener">WhatsApp (41) 9 9907-3822</a></strong>
+    </p>
+    <small>© 2026 GuiaUp · <a href="https://play.google.com/store/apps/details?id=br.com.guiaup.www.twa" target="_blank" rel="noopener">Google Play</a> · <a href="/privacidade">Política de Privacidade</a></small>
   </footer>
+
+  <nav class="mobile-tabbar" id="mobile-tabbar" aria-label="Navegação rápida">
+    <button class="tabbar-item active" data-action="home" data-tab="home">
+      <span class="tabbar-icon">🏠</span>
+      <span>Início</span>
+    </button>
+    <button class="tabbar-item" data-action="future-trips" data-tab="future">
+      <span class="tabbar-icon">🗺️</span>
+      <span>Futuras</span>
+    </button>
+    <button class="tabbar-item" data-action="ongoing-trips" data-tab="ongoing">
+      <span class="tabbar-icon">⏱️</span>
+      <span>Ao Vivo</span>
+    </button>
+    <button class="tabbar-item" data-action="traveler-area" data-tab="traveler">
+      <span class="tabbar-icon">🧳</span>
+      <span>Viajante</span>
+    </button>
+    <button class="tabbar-item" id="mobile-account-tab" data-action="register-guide" data-tab="account">
+      <span class="tabbar-icon">👤</span>
+      <span id="mobile-account-label">Conta</span>
+    </button>
+  </nav>
 
   <div id="toast" role="status" aria-live="polite"></div>
 
@@ -40,6 +87,7 @@
     <div id="modal-content"></div>
   </dialog>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="/app.js"></script>
 </body>
 </html>

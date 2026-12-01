@@ -78,13 +78,15 @@ async function initDb() {
       logo_data TEXT NOT NULL DEFAULT '',
       subscription_status TEXT NOT NULL DEFAULT 'trial',
       trial_ends_at INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      plan_type TEXT NOT NULL DEFAULT 'monthly'
     );
 
     CREATE TABLE IF NOT EXISTS trips(
       id TEXT PRIMARY KEY,
       guide_id TEXT REFERENCES guides(id),
       title TEXT NOT NULL,
+      origin TEXT NOT NULL DEFAULT '',
       destination TEXT NOT NULL,
       date TEXT NOT NULL,
       date_return TEXT NOT NULL DEFAULT '',
@@ -94,8 +96,14 @@ async function initDb() {
       description TEXT NOT NULL,
       meeting TEXT NOT NULL,
       photos TEXT NOT NULL DEFAULT '[]',
+      stops_plan TEXT NOT NULL DEFAULT '[]',
       published INTEGER NOT NULL DEFAULT 1,
-      trip_type TEXT NOT NULL DEFAULT 'group'
+      trip_type TEXT NOT NULL DEFAULT 'group',
+      trip_status TEXT NOT NULL DEFAULT 'upcoming',
+      join_code TEXT NOT NULL DEFAULT '',
+      live_lat REAL,
+      live_lng REAL,
+      live_updated_at INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS participants(
@@ -133,7 +141,9 @@ async function initDb() {
       id TEXT PRIMARY KEY,
       trip_id TEXT NOT NULL REFERENCES trips(id),
       text TEXT NOT NULL,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      sender_role TEXT NOT NULL DEFAULT 'guide',
+      sender_name TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS clients(
@@ -152,11 +162,21 @@ async function initDb() {
   // Migrações seguras
   const migrations = [
     'ALTER TABLE trips ADD COLUMN guide_id TEXT REFERENCES guides(id)',
+    'ALTER TABLE trips ADD COLUMN origin TEXT DEFAULT ""',
     'ALTER TABLE trips ADD COLUMN date_return TEXT DEFAULT ""',
     'ALTER TABLE trips ADD COLUMN installment_text TEXT DEFAULT ""',
     'ALTER TABLE trips ADD COLUMN photos TEXT DEFAULT "[]"',
+    'ALTER TABLE trips ADD COLUMN stops_plan TEXT DEFAULT "[]"',
     'ALTER TABLE sessions ADD COLUMN guide_id TEXT REFERENCES guides(id)',
     'ALTER TABLE trips ADD COLUMN trip_type TEXT DEFAULT "group"',
+    'ALTER TABLE trips ADD COLUMN trip_status TEXT DEFAULT "upcoming"',
+    'ALTER TABLE trips ADD COLUMN join_code TEXT DEFAULT ""',
+    'ALTER TABLE trips ADD COLUMN live_lat REAL',
+    'ALTER TABLE trips ADD COLUMN live_lng REAL',
+    'ALTER TABLE trips ADD COLUMN live_updated_at INTEGER',
+    'ALTER TABLE messages ADD COLUMN sender_role TEXT DEFAULT "guide"',
+    'ALTER TABLE messages ADD COLUMN sender_name TEXT DEFAULT ""',
+    'ALTER TABLE guides ADD COLUMN plan_type TEXT DEFAULT "monthly"',
     'CREATE TABLE IF NOT EXISTS clients(id TEXT PRIMARY KEY, guide_id TEXT NOT NULL REFERENCES guides(id), name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT "", notes TEXT NOT NULL DEFAULT "", created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)'
   ];
 
