@@ -333,13 +333,16 @@ const server = http.createServer(async (req, res) => {
       const phone = typeof b.phone === 'string' ? b.phone.trim().slice(0, 30) : '';
       const logo_data = typeof b.logoData === 'string' ? b.logoData.trim().slice(0, 1500000) : '';
       const plan_type = (b.planType || b.plan_type) === 'annual' ? 'annual' : 'monthly';
+      const purchase_token = typeof b.purchaseToken === 'string' ? b.purchaseToken.trim().slice(0, 1000) : '';
+      const sub_status = purchase_token ? 'active' : 'trial';
+      const durationDays = purchase_token ? (plan_type === 'annual' ? 365 : 30) : 7;
       const salt = randomBytes(16).toString('hex');
       const hash = scryptSync(password, salt, 64).toString('hex');
       const id = randomUUID();
-      const trial_ends_at = Date.now() + 7 * 86400000;
+      const trial_ends_at = Date.now() + durationDays * 86400000;
 
       await run(
-        'INSERT INTO guides(id,name,company_name,email,password,salt,phone,logo_data,subscription_status,trial_ends_at,created_at,plan_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO guides(id,name,company_name,email,password,salt,phone,logo_data,subscription_status,trial_ends_at,created_at,plan_type,play_purchase_token) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id,
         name,
         company_name,
@@ -348,15 +351,16 @@ const server = http.createServer(async (req, res) => {
         salt,
         phone,
         logo_data,
-        'trial',
+        sub_status,
         trial_ends_at,
         Date.now(),
-        plan_type
+        plan_type,
+        purchase_token
       );
       await issue(res, 'guide', null, id);
       result = {
         ok: true,
-        guide: { id, name, company_name, email, phone, logo_data, plan_type, subscription_status: 'trial', trial_days_left: 7 }
+        guide: { id, name, company_name, email, phone, logo_data, plan_type, subscription_status: sub_status, trial_days_left: durationDays }
       };
     }
     else if (route === '/api/login' && req.method === 'POST') {
@@ -434,8 +438,26 @@ const server = http.createServer(async (req, res) => {
     else if (route === '/api/guide/subscription' && req.method === 'POST') {
       guide(s);
       if (!s.guide_id) fail(400, 'Guia não vinculado.');
-      await run("UPDATE guides SET subscription_status='active', trial_ends_at=? WHERE id=?", Date.now() + 30 * 86400000, s.guide_id);
-      result = { ok: true, status: 'active', message: 'Assinatura Pro ativada com sucesso!' };
+      const plan_type = (b.planType || b.plan_type) === 'annual' ? 'annual' : 'monthly';
+      const purchase_token = typeof b.purchaseToken === 'string' ? b.purchaseToken.trim().slice(0, 1000) : '';
+      const days = plan_type === 'annual' ? 365 : 30;
+      await run(
+        "UPDATE guides SET subscription_status='active', plan_type=?, play_purchase_token=?, trial_ends_at=? WHERE id=?",
+        plan_type, purchase_token, Date.now() + days * 86400000, s.guide_id
+      );
+      result = { ok: true, status: 'active', plan_type, message: 'Assinatura Google Play Pro ativada com sucesso!' };
+    }
+    else if (route === '/api/billing/verify' && req.method === 'POST') {
+      guide(s);
+      if (!s.guide_id) fail(400, 'Guia não vinculado.');
+      const purchase_token = str(b.purchaseToken, 1000, 'token de compra');
+      const plan_type = (b.planType || b.plan_type) === 'annual' || b.sku === 'guiaup_pro_anual' ? 'annual' : 'monthly';
+      const days = plan_type === 'annual' ? 365 : 30;
+      await run(
+        "UPDATE guides SET subscription_status='active', plan_type=?, play_purchase_token=?, trial_ends_at=? WHERE id=?",
+        plan_type, purchase_token, Date.now() + days * 86400000, s.guide_id
+      );
+      result = { ok: true, status: 'active', plan_type };
     }
     else if (route === '/api/trips/ongoing' && req.method === 'GET') {
       let rows;

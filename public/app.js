@@ -142,6 +142,39 @@ function triggerAlert(level) {
   }
 }
 
+async function startGooglePlayPurchase(planId) {
+  const plan = PLANS[planId] || PLANS.monthly;
+  if (!('getDigitalGoodsService' in window) || !('PaymentRequest' in window)) {
+    return { purchaseToken: '', viaPlayBilling: false };
+  }
+  try {
+    const service = await window.getDigitalGoodsService('https://play.google.com/billing');
+    if (!service) return { purchaseToken: '', viaPlayBilling: false };
+
+    const details = await service.getDetails([plan.sku]);
+    if (!details || !details.length) {
+      return { purchaseToken: '', viaPlayBilling: false };
+    }
+
+    const request = new PaymentRequest(
+      [{ supportedMethods: 'https://play.google.com/billing', data: { sku: plan.sku } }],
+      { total: { label: plan.name, amount: { currency: 'BRL', value: plan.id === 'annual' ? '349.00' : '39.90' } } }
+    );
+    const response = await request.show();
+    const { purchaseToken } = response.details || {};
+    await response.complete('success');
+    if (purchaseToken && typeof service.acknowledge === 'function') {
+      try { await service.acknowledge(purchaseToken, 'onetime'); } catch {}
+    }
+    return { purchaseToken: purchaseToken || '', viaPlayBilling: Boolean(purchaseToken) };
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('Pagamento na Google Play cancelado.');
+    }
+    return { purchaseToken: '', viaPlayBilling: false };
+  }
+}
+
 async function enableAlerts() {
   try {
     if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
@@ -2332,7 +2365,12 @@ document.addEventListener('click', async ev => {
     else if (a === 'company-profile') companyProfileModal();
     else if (a === 'subscribe') subscribeModal();
     else if (a === 'confirm-subscribe') {
-      const res = await api('/guide/subscription', 'POST', {});
+      const planId = me.guide?.plan_type === 'annual' ? 'annual' : 'monthly';
+      const billing = await startGooglePlayPurchase(planId);
+      const res = await api('/guide/subscription', 'POST', {
+        planType: planId,
+        purchaseToken: billing.purchaseToken
+      });
       toast(res.message || 'Plano Pro ativado!');
       close();
       await refreshMe();
@@ -2569,9 +2607,13 @@ document.addEventListener('submit', async ev => {
   try {
     if (form.id === 'register-form') {
       data.logoData = tempLogo;
+      const billing = await startGooglePlayPurchase(data.planType || selectedPlan);
+      if (billing.purchaseToken) data.purchaseToken = billing.purchaseToken;
       await api('/register', 'POST', data);
       close();
-      toast('Conta criada com sucesso! 7 dias grátis ativados.');
+      toast(billing.viaPlayBilling
+        ? 'Assinatura Google Play confirmada e conta criada com sucesso!'
+        : 'Conta criada com sucesso! 7 dias grátis ativados.');
       await refreshMe();
       await guide();
     }

@@ -79,7 +79,8 @@ async function initDb() {
       subscription_status TEXT NOT NULL DEFAULT 'trial',
       trial_ends_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
-      plan_type TEXT NOT NULL DEFAULT 'monthly'
+      plan_type TEXT NOT NULL DEFAULT 'monthly',
+      play_purchase_token TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS trips(
@@ -177,6 +178,7 @@ async function initDb() {
     'ALTER TABLE messages ADD COLUMN sender_role TEXT DEFAULT "guide"',
     'ALTER TABLE messages ADD COLUMN sender_name TEXT DEFAULT ""',
     'ALTER TABLE guides ADD COLUMN plan_type TEXT DEFAULT "monthly"',
+    'ALTER TABLE guides ADD COLUMN play_purchase_token TEXT DEFAULT ""',
     'CREATE TABLE IF NOT EXISTS clients(id TEXT PRIMARY KEY, guide_id TEXT NOT NULL REFERENCES guides(id), name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT "", notes TEXT NOT NULL DEFAULT "", created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)'
   ];
 
