@@ -12,6 +12,7 @@ window.addEventListener('beforeinstallprompt', ev => {
 let me = {};
 let trips = [];
 let ongoingTrips = [];
+let agencyContext = null;
 let view = 'home';
 let activeId = null;
 let state = null;
@@ -436,13 +437,44 @@ function home() {
 
   const isGuide = me.role === 'guide';
   const isGuest = me.role === 'guest';
+  const ag = agencyContext;
+  const agCleanPhone = ag?.phone ? ag.phone.replace(/\D/g, '') : '';
+  const agWaPhone = agCleanPhone.length >= 10 ? (agCleanPhone.startsWith('55') ? agCleanPhone : '55' + agCleanPhone) : '';
+  const agWaUrl = agWaPhone
+    ? `https://api.whatsapp.com/send?phone=${agWaPhone}&text=${encodeURIComponent(`Olá! Vim pelo app exclusivo da ${ag.company_name} no GuiaUp.`)}`
+    : '';
 
   app.innerHTML = `
+    ${ag ? `
+      <div class="agency-exclusive-bar">
+        <div class="agency-exclusive-brand">
+          ${ag.logo_data ? `<img src="${ag.logo_data}" class="company-logo-img" alt="Logo ${e(ag.company_name)}">` : `<div class="company-logo-fallback">${e((ag.company_name || 'A').slice(0, 2).toUpperCase())}</div>`}
+          <div>
+            <strong style="display:block;font-size:15px;">🏢 Ambiente Exclusivo · ${e(ag.company_name)}</strong>
+            <small class="muted">Exibindo somente viagens e grupos de ${e(ag.name || ag.company_name)}</small>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${agWaUrl ? `<a href="${agWaUrl}" target="_blank" class="button btn-whatsapp small" style="text-decoration:none;">📲 WhatsApp da Agência</a>` : ''}
+          ${button('exit-agency-mode', 'Ver GuiaUp geral', 'small outline')}
+        </div>
+      </div>
+    ` : ''}
+
     <section class="hero-modern">
       <div class="hero-top">
-        <div class="eyebrow"><span class="dot"></span> Aplicativo oficial GuiaUp · Google Play</div>
-        <h1>Sua viagem conectada.<br><em>Do embarque ao retorno.</em></h1>
-        <p>Escolha abaixo o que você precisa agora: explore futuras viagens à venda, acompanhe viagens acontecendo, conecte-se ao seu guia na Área do Viajante ou crie sua conta.</p>
+        ${ag ? `
+          <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;">
+            ${ag.logo_data ? `<img src="${ag.logo_data}" class="agency-exclusive-logo" alt="${e(ag.company_name)}">` : ''}
+            <div class="eyebrow no-bottom"><span class="dot"></span> App Exclusivo da Agência · GuiaUp</div>
+          </div>
+          <h1>${e(ag.company_name)}<br><em>Suas viagens em um só lugar.</em></h1>
+          <p>Acompanhe apenas as futuras viagens, saídas ao vivo, paradas e o mapinha exclusivo dos grupos de <strong>${e(ag.company_name)}</strong>.</p>
+        ` : `
+          <div class="eyebrow"><span class="dot"></span> Aplicativo oficial GuiaUp · Google Play</div>
+          <h1>Sua viagem conectada.<br><em>Do embarque ao retorno.</em></h1>
+          <p>Escolha abaixo o que você precisa agora: explore futuras viagens à venda, acompanhe viagens acontecendo, conecte-se ao seu guia na Área do Viajante ou crie sua conta.</p>
+        `}
       </div>
 
       <!-- 4 BOTÕES DE AÇÃO PRINCIPAIS (GRADE 2x2) -->
@@ -456,7 +488,7 @@ function home() {
             <span>Futuras viagens</span>
             <span class="action-tile-arrow">↗</span>
           </div>
-          <p class="action-tile-desc">Excursões abertas para venda com fotos reais, datas, vagas e parcelamento.</p>
+          <p class="action-tile-desc">${ag ? `Próximas excursões abertas para venda de ${e(ag.company_name)} com fotos e parcelamento.` : 'Excursões abertas para venda com fotos reais, datas, vagas e parcelamento.'}</p>
         </button>
 
         <button class="action-tile tile-ongoing" data-action="ongoing-trips">
@@ -483,17 +515,31 @@ function home() {
           <p class="action-tile-desc">${isGuest ? 'Acesse sua viagem ativa, acompanhe o mapinha ao vivo e fale direto com o guia.' : 'Conecte-se ao guia pelo código da viagem, acompanhe o trajeto no mapinha e troque recados.'}</p>
         </button>
 
-        <button class="action-tile tile-account" data-action="${isGuide ? 'guide' : 'register-guide'}">
-          <div class="action-tile-top">
-            <span class="action-tile-icon">${isGuide ? '🚌' : '✨'}</span>
-            <span class="action-tile-badge">${isGuide ? 'Conectado' : 'Planos · 7d grátis'}</span>
-          </div>
-          <div class="action-tile-title">
-            <span>${isGuide ? 'Painel do Guia' : 'Criar Conta'}</span>
-            <span class="action-tile-arrow">↗</span>
-          </div>
-          <p class="action-tile-desc">${isGuide ? 'Acesse seus grupos, CRM de clientes, paradas ao vivo e anúncios de viagens.' : 'Escolha seu plano para guias e agências, pague via Google Play e crie sua conta.'}</p>
-        </button>
+        ${ag && !isGuide && agWaUrl ? `
+          <a class="action-tile tile-account" href="${agWaUrl}" target="_blank" rel="noopener" style="text-decoration:none;">
+            <div class="action-tile-top">
+              <span class="action-tile-icon">📲</span>
+              <span class="action-tile-badge">Atendimento direto</span>
+            </div>
+            <div class="action-tile-title">
+              <span>Falar com ${e(ag.name || 'o Guia')}</span>
+              <span class="action-tile-arrow">↗</span>
+            </div>
+            <p class="action-tile-desc">Tire dúvidas sobre reservas, vagas e roteiros diretamente no WhatsApp da agência.</p>
+          </a>
+        ` : `
+          <button class="action-tile tile-account" data-action="${isGuide ? 'guide' : 'register-guide'}">
+            <div class="action-tile-top">
+              <span class="action-tile-icon">${isGuide ? '🚌' : '✨'}</span>
+              <span class="action-tile-badge">${isGuide ? 'Conectado' : 'Planos · 7d grátis'}</span>
+            </div>
+            <div class="action-tile-title">
+              <span>${isGuide ? 'Painel do Guia' : 'Criar Conta'}</span>
+              <span class="action-tile-arrow">↗</span>
+            </div>
+            <p class="action-tile-desc">${isGuide ? 'Acesse seus grupos, CRM de clientes, link exclusivo da agência e paradas ao vivo.' : 'Escolha seu plano para guias e agências, ganhe seu ambiente exclusivo e crie sua conta.'}</p>
+          </button>
+        `}
       </div>
 
       <div class="hero-footer-row">
@@ -691,7 +737,8 @@ function renderOngoingCard(t) {
 
 async function loadOngoingTrips() {
   try {
-    const res = await api('/trips/ongoing');
+    const q = agencyContext?.slug && view !== 'guide' ? `?agency=${encodeURIComponent(agencyContext.slug)}` : '';
+    const res = await api('/trips/ongoing' + q);
     ongoingTrips = res.trips || [];
     if (res.serverTime) offset = res.serverTime - Date.now();
   } catch {
@@ -795,7 +842,22 @@ async function refreshMe() {
 }
 
 async function loadTrips() {
-  trips = await api('/trips');
+  const q = agencyContext?.slug && view !== 'guide' ? `?agency=${encodeURIComponent(agencyContext.slug)}` : '';
+  trips = await api('/trips' + q);
+}
+
+async function loadAgencyBySlug(slug) {
+  try {
+    const res = await api('/agency/' + encodeURIComponent(slug));
+    agencyContext = res.agency;
+    trips = res.trips || [];
+    ongoingTrips = res.ongoing || [];
+    if (res.serverTime) offset = res.serverTime - Date.now();
+    return true;
+  } catch {
+    agencyContext = null;
+    return false;
+  }
 }
 
 function createAccountView(tab = 'register', step = 1) {
@@ -1073,6 +1135,25 @@ async function guide() {
         ${!isTrial && !isActive ? `<span class="subscription-pill expired">⚠ Teste Expirado</span>` : ''}
       </div>
     </div>
+
+    ${g.slug ? `
+      <div class="agency-link-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h3>🏢 Link Exclusivo da Sua Agência (Só as suas viagens!)</h3>
+            <p class="hint" style="margin:0;">Envie este link no Instagram, WhatsApp ou para seus clientes — eles verão <strong>apenas a sua marca e as suas viagens</strong>, sem concorrentes.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${button('copy-agency-link', '📋 Copiar Link', 'small outline', `data-url="${e(location.origin + '/?agencia=' + g.slug)}"`)}
+            ${button('share-agency-wa', '📲 WhatsApp', 'small btn-whatsapp', `data-url="${e(location.origin + '/?agencia=' + g.slug)}"`)}
+            ${button('preview-agency', '👁️ Ver Meu App Exclusivo ↗', 'small', `data-slug="${e(g.slug)}"`)}
+          </div>
+        </div>
+        <div class="link-box" style="margin:10px 0 0;">
+          <input aria-label="Link exclusivo da agência" id="agency-exclusive-url" readonly value="${e(location.origin + '/?agencia=' + g.slug)}">
+        </div>
+      </div>
+    ` : ''}
 
     <div class="page-heading">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
@@ -2319,6 +2400,36 @@ document.addEventListener('click', async ev => {
     else if (a === 'traveler-area') {
       await travelerAreaView();
     }
+    else if (a === 'copy-agency-link') {
+      const url = b.dataset.url || document.querySelector('#agency-exclusive-url')?.value || '';
+      if (url) {
+        try {
+          await navigator.clipboard.writeText(url);
+          toast('Link exclusivo da sua agência copiado!');
+        } catch {
+          toast('Copie o link exclusivo exibido no campo.');
+        }
+      }
+    }
+    else if (a === 'share-agency-wa') {
+      const url = b.dataset.url || '';
+      const company = me.guide?.company_name || 'Nossa Agência';
+      const msg = `🚌 *${company} no GuiaUp!*\n\nAcesse nosso app exclusivo para ver nossas próximas viagens, acompanhar passeios ao vivo e falar direto com a nossa equipe:\n\n👉 ${url}`;
+      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
+    else if (a === 'preview-agency') {
+      const slug = b.dataset.slug;
+      if (slug && await loadAgencyBySlug(slug)) {
+        history.replaceState({}, '', '/?agencia=' + encodeURIComponent(slug));
+        home();
+      }
+    }
+    else if (a === 'exit-agency-mode') {
+      agencyContext = null;
+      history.replaceState({}, '', '/');
+      await Promise.all([loadTrips(), loadOngoingTrips()]);
+      home();
+    }
     else if (a === 'copy-join-code') {
       const code = state?.trip?.join_code || document.querySelector('#manage-join-code')?.textContent || '';
       if (code && code !== '------') {
@@ -2758,18 +2869,24 @@ document.addEventListener('visibilitychange', () => {
   try {
     setupPlayStoreBar();
     await refreshMe();
-    const access = new URLSearchParams(location.search).get('access');
+    const params = new URLSearchParams(location.search);
+    const access = params.get('access');
     if (access) {
       await api('/access', 'POST', { token: access });
       history.replaceState({}, '', location.pathname);
       await refreshMe();
     }
-    await Promise.all([loadTrips(), loadOngoingTrips()]);
+    const agencyParam = params.get('agencia') || params.get('agency');
+    if (agencyParam) {
+      await loadAgencyBySlug(agencyParam);
+    } else {
+      await Promise.all([loadTrips(), loadOngoingTrips()]);
+    }
     if (me.role === 'guest') {
       await traveler();
     } else {
       home();
-      const id = new URLSearchParams(location.search).get('trip');
+      const id = params.get('trip');
       if (id && trips.some(t => t.id === id)) join(id);
     }
   } catch (err) {

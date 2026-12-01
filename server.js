@@ -28,6 +28,40 @@ async function ensureJoinCode(t) {
   return code;
 }
 
+function slugify(text) {
+  const base = String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 42);
+  return base || 'agencia';
+}
+
+async function generateUniqueSlug(companyName, excludeId = null) {
+  const base = slugify(companyName);
+  let candidate = base;
+  for (let i = 0; i < 10; i++) {
+    const existing = excludeId
+      ? await one('SELECT id FROM guides WHERE slug=? AND id!=?', candidate, excludeId)
+      : await one('SELECT id FROM guides WHERE slug=?', candidate);
+    if (!existing) return candidate;
+    candidate = `${base}-${randomBytes(2).toString('hex')}`;
+  }
+  return `${base}-${Date.now().toString(36).slice(-4)}`;
+}
+
+async function ensureGuideSlug(g) {
+  if (g.slug && String(g.slug).trim()) return g.slug;
+  const slug = await generateUniqueSlug(g.company_name || g.name || 'agencia', g.id);
+  try {
+    await run('UPDATE guides SET slug=? WHERE id=?', slug, g.id);
+    g.slug = slug;
+  } catch {}
+  return slug;
+}
+
 async function configured() {
   const hasPass = await one("SELECT value FROM settings WHERE key='password'");
   if (hasPass) return true;
@@ -261,6 +295,7 @@ const server = http.createServer(async (req, res) => {
       if (s?.role === 'guide') {
         const g = s.guide_id ? await one('SELECT * FROM guides WHERE id=?', s.guide_id) : null;
         if (g) {
+          const slug = await ensureGuideSlug(g);
           guideData = {
             id: g.id,
             name: g.name,
@@ -268,6 +303,7 @@ const server = http.createServer(async (req, res) => {
             email: g.email,
             phone: g.phone,
             logo_data: g.logo_data,
+            slug,
             plan_type: g.plan_type || 'monthly',
             subscription_status: g.subscription_status,
             trial_ends_at: g.trial_ends_at,
@@ -339,10 +375,11 @@ const server = http.createServer(async (req, res) => {
       const salt = randomBytes(16).toString('hex');
       const hash = scryptSync(password, salt, 64).toString('hex');
       const id = randomUUID();
+      const slug = await generateUniqueSlug(company_name);
       const trial_ends_at = Date.now() + durationDays * 86400000;
 
       await run(
-        'INSERT INTO guides(id,name,company_name,email,password,salt,phone,logo_data,subscription_status,trial_ends_at,created_at,plan_type,play_purchase_token) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO guides(id,name,company_name,email,password,salt,phone,logo_data,subscription_status,trial_ends_at,created_at,plan_type,play_purchase_token,slug) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id,
         name,
         company_name,
@@ -355,12 +392,13 @@ const server = http.createServer(async (req, res) => {
         trial_ends_at,
         Date.now(),
         plan_type,
-        purchase_token
+        purchase_token,
+        slug
       );
       await issue(res, 'guide', null, id);
       result = {
         ok: true,
-        guide: { id, name, company_name, email, phone, logo_data, plan_type, subscription_status: sub_status, trial_days_left: durationDays }
+        guide: { id, name, company_name, email, phone, logo_data, slug, plan_type, subscription_status: sub_status, trial_days_left: durationDays }
       };
     }
     else if (route === '/api/login' && req.method === 'POST') {
@@ -459,9 +497,114 @@ const server = http.createServer(async (req, res) => {
       );
       result = { ok: true, status: 'active', plan_type };
     }
+    else if (route.startsWith('/api/agency/') && req.method === 'GET') {
+      const slugParam = decodeURIComponent(route.slice('/api/agency/'.length)).trim().toLowerCase();
+      if (!slugParam) fail(400, 'Agência inválida.');
+      const g = await one('SELECT id, name, company_name, phone, logo_data, slug FROM guides WHERE LOWER(slug)=?', slugParam);
+      if (!g) fail(404, 'Agência não encontrada.');
+
+      const tripRows = await q(
+        'SELECT t.*, g.company_name, g.logo_data FROM trips t LEFT JOIN guides g ON t.guide_id = g.id WHERE t.guide_id = ? AND t.published = 1 ORDER BY t.date',
+        g.id
+      );
+      const ongoingRows = await q(
+        `SELECT t.*, g.company_name, g.logo_data, st.id AS stop_id, st.label AS stop_label, st.ends_at AS stop_ends_at, st.duration AS stop_duration, st.cancelled AS stop_cancelled
+         FROM trips t
+         LEFT JOIN guides g ON t.guide_id = g.id
+         LEFT JOIN stops st ON st.trip_id = t.id
+         WHERE t.guide_id = ? AND (t.trip_status = 'ongoing' OR (st.id IS NOT NULL AND st.cancelled = 0))
+         ORDER BY CASE WHEN st.id IS NOT NULL AND st.cancelled = 0 THEN 0 ELSE 1 END, t.date`,
+        g.id
+      );
+
+      const tripsList = [];
+      for (const t of tripRows) {
+        let photosList = [];
+        try { photosList = JSON.parse(t.photos || '[]'); } catch {}
+        tripsList.push({
+          ...t,
+          origin: t.origin || '',
+          trip_status: t.trip_status || 'upcoming',
+          photos: photosList,
+          stops_plan: parseStopsPlan(t.stops_plan),
+          registered: await count(t.id)
+        });
+      }
+
+      const ongoingList = [];
+      for (const t of ongoingRows) {
+        let photosList = [];
+        try { photosList = JSON.parse(t.photos || '[]'); } catch {}
+        const activeStop = t.stop_id && !t.stop_cancelled ? {
+          id: t.stop_id,
+          label: t.stop_label,
+          ends_at: Number(t.stop_ends_at),
+          duration: Number(t.stop_duration),
+          cancelled: Number(t.stop_cancelled)
+        } : null;
+        ongoingList.push({
+          id: t.id,
+          guide_id: t.guide_id,
+          title: t.title,
+          origin: t.origin || '',
+          destination: t.destination,
+          date: t.date,
+          date_return: t.date_return || '',
+          price: t.price,
+          installment_text: t.installment_text || '',
+          capacity: t.capacity,
+          description: t.description,
+          meeting: t.meeting,
+          photos: photosList,
+          stops_plan: parseStopsPlan(t.stops_plan),
+          published: t.published,
+          trip_type: t.trip_type,
+          trip_status: t.trip_status || 'upcoming',
+          join_code: await ensureJoinCode(t),
+          live_lat: t.live_lat ?? null,
+          live_lng: t.live_lng ?? null,
+          live_updated_at: t.live_updated_at ?? null,
+          company_name: g.company_name,
+          logo_data: g.logo_data || '',
+          registered: await count(t.id),
+          active_stop: activeStop
+        });
+      }
+
+      result = {
+        agency: {
+          id: g.id,
+          name: g.name,
+          company_name: g.company_name,
+          phone: g.phone || '',
+          logo_data: g.logo_data || '',
+          slug: g.slug
+        },
+        trips: tripsList,
+        ongoing: ongoingList,
+        serverTime: Date.now()
+      };
+    }
     else if (route === '/api/trips/ongoing' && req.method === 'GET') {
+      const agencySlug = (u.searchParams.get('agency') || '').trim().toLowerCase();
+      let agencyGuide = null;
+      if (agencySlug) {
+        agencyGuide = await one('SELECT id FROM guides WHERE LOWER(slug)=?', agencySlug);
+      }
+
       let rows;
-      if (s?.role === 'guide') {
+      if (agencyGuide) {
+        rows = await q(
+          `SELECT t.*, g.company_name, g.logo_data, st.id AS stop_id, st.label AS stop_label, st.ends_at AS stop_ends_at, st.duration AS stop_duration, st.cancelled AS stop_cancelled
+           FROM trips t
+           LEFT JOIN guides g ON t.guide_id = g.id
+           LEFT JOIN stops st ON st.trip_id = t.id
+           WHERE t.guide_id = ?
+             AND (t.trip_status = 'ongoing' OR (st.id IS NOT NULL AND st.cancelled = 0))
+           ORDER BY CASE WHEN st.id IS NOT NULL AND st.cancelled = 0 THEN 0 ELSE 1 END, t.date`,
+          agencyGuide.id
+        );
+      } else if (s?.role === 'guide') {
         rows = s.guide_id
           ? await q(
             `SELECT t.*, g.company_name, g.logo_data, st.id AS stop_id, st.label AS stop_label, st.ends_at AS stop_ends_at, st.duration AS stop_duration, st.cancelled AS stop_cancelled
@@ -545,8 +688,19 @@ const server = http.createServer(async (req, res) => {
       result = { trips: list, serverTime: Date.now() };
     }
     else if (route === '/api/trips' && req.method === 'GET') {
+      const agencySlug = (u.searchParams.get('agency') || '').trim().toLowerCase();
+      let agencyGuide = null;
+      if (agencySlug) {
+        agencyGuide = await one('SELECT id FROM guides WHERE LOWER(slug)=?', agencySlug);
+      }
+
       let trips;
-      if (s?.role === 'guide') {
+      if (agencyGuide) {
+        trips = await q(
+          'SELECT t.*, g.company_name, g.logo_data FROM trips t LEFT JOIN guides g ON t.guide_id = g.id WHERE t.guide_id = ? AND t.published = 1 ORDER BY t.date',
+          agencyGuide.id
+        );
+      } else if (s?.role === 'guide') {
         trips = s.guide_id
           ? await q('SELECT t.*, g.company_name, g.logo_data FROM trips t LEFT JOIN guides g ON t.guide_id = g.id WHERE t.guide_id = ? OR t.guide_id IS NULL ORDER BY t.date', s.guide_id)
           : await q('SELECT t.*, g.company_name, g.logo_data FROM trips t LEFT JOIN guides g ON t.guide_id = g.id ORDER BY t.date');

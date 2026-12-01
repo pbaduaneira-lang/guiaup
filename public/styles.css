@@ -1513,6 +1513,46 @@ dialog p { font-size: 14px; color: var(--muted); }
   border-bottom: 0;
 }
 
+/* Ambiente Exclusivo da Agência */
+.agency-exclusive-bar {
+  background: #ffffff;
+  border: 1px solid #cde2d4;
+  border-radius: 16px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-sm);
+}
+.agency-exclusive-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.agency-exclusive-logo {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  object-fit: cover;
+  border: 2px solid var(--lime);
+  background: #fff;
+}
+.agency-link-card {
+  background: linear-gradient(135deg, #eef6f0 0%, #f8fbf6 100%);
+  border: 1px solid #c5dece;
+  border-radius: 16px;
+  padding: 18px 20px;
+  margin-bottom: 20px;
+}
+.agency-link-card h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  color: var(--green-dark);
+}
+
 @media (max-width: 960px) {
   .traveler-connect-grid { grid-template-columns: 1fr; }
   .signup-checkout-grid { grid-template-columns: 1fr; }
